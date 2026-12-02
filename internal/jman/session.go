@@ -69,6 +69,7 @@ type Session struct {
 	maxHeapMiB      int
 	workspaceDir    string
 	resumed         bool
+	modelCached     bool // current model came from the on-disk cache
 }
 
 func newSession(root string) *Session {

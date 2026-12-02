@@ -49,18 +49,5 @@ func (s *Session) saveCheckpoint() {
 	if err != nil {
 		return
 	}
-	f, err := os.CreateTemp(s.workspaceDir, ".checkpoint-*")
-	if err != nil {
-		return
-	}
-	defer os.Remove(f.Name())
-	if _, err = f.Write(b); err == nil {
-		err = f.Sync()
-	}
-	if closeErr := f.Close(); err == nil {
-		err = closeErr
-	}
-	if err == nil {
-		_ = os.Rename(f.Name(), filepath.Join(s.workspaceDir, "checkpoint.json"))
-	}
+	_ = writeFileAtomic(s.workspaceDir, "checkpoint.json", b)
 }

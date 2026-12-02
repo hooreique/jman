@@ -40,6 +40,7 @@ def main():
             first = query("definition", location, "--symbol", "value")
             assert "before" in first["results"][0]["snippet"], first
             prepared = query("prepare")
+            assert prepared["context"]["modelCached"] is False, prepared
             old_pid = prepared["results"][0]["detail"]["service"]["pid"]
             query("stop")
             checkpoints = list((root / "cache/workspaces").glob("*/checkpoint.json"))
@@ -48,8 +49,10 @@ def main():
             resumed = query("definition", location, "--symbol", "value")
             for field in ("snapshot", "results", "status", "coverage"):
                 assert resumed.get(field) == first.get(field), (field, first, resumed)
+            assert resumed["timings"]["modelLoad"] < 100, resumed["timings"]
             prepared = query("prepare")
             assert prepared["context"]["resumed"], prepared
+            assert prepared["context"]["modelCached"], prepared
             assert prepared["results"][0]["detail"]["service"]["pid"] != old_pid
             logs = list((root / "cache/workspaces").glob("*/data/.metadata/.log"))
             assert logs, "missing JDTLS logs"
@@ -60,6 +63,7 @@ def main():
 
             refreshed = query("refresh")
             assert not refreshed["context"]["resumed"], refreshed
+            assert refreshed["context"]["modelCached"] is False, refreshed
             assert refreshed["snapshot"] == first["snapshot"], refreshed
             print("PASS explicit refresh bypasses resume shortcut", flush=True)
 

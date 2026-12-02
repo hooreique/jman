@@ -50,6 +50,10 @@ it does not require a preparatory `prepare` command. `prepare --json` exposes
 `context.resumed` when a compatible clean checkpoint was restored. Missing or
 unclean state takes the conservative synchronization path.
 
+`context.modelCached` reports whether the Gradle model came from the on-disk
+cache instead of a Gradle run. `refresh` always bypasses it, which is also how
+dynamic-version or SNAPSHOT changes are picked up.
+
 `--timings --json` includes `total` (including session retries), `modelLoad`,
 `artifactValidation`, `serverStart`, `resumeScan` when applicable, and `sync`.
 `workspaceRefresh`, `buildWait`, and `indexWait` break down work inside the sync

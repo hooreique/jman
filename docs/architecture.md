@@ -73,12 +73,31 @@ and discovered roots. The checkpoint is consumed before the next JVM launch;
 failed imports, crashes, incompatible workspace identities, and malformed or
 missing checkpoints cannot enable the resume shortcut.
 
-Resume still exports the current Gradle model, validates artifacts, scans current
-files, and waits for JDTLS import/build/index readiness. Only actual file changes
-are notified. An unchanged clean checkpoint avoids the additional recursive
-workspace refresh; changed files use the conservative refresh and JDT's existing
-incremental build. `refresh` always bypasses the shortcut. No cached navigation
-response or prior `syncValid` flag is trusted without synchronizing the new JVM.
+Resume reuses the cached Gradle model when its inputs are unchanged (see below),
+validates artifacts, scans current files, and waits for JDTLS import/build/index
+readiness. Only actual file changes are notified. An unchanged clean checkpoint
+avoids the additional recursive workspace refresh; changed files use the
+conservative refresh and JDT's existing incremental build. `refresh` always
+bypasses the shortcut. No cached navigation response or prior `syncValid` flag is
+trusted without synchronizing the new JVM.
+
+### Gradle model cache
+
+After a successful export the model is stored as `models/<root digest>/cache.json`,
+one entry per project root. It is reused only when all of these are unchanged:
+
+- the cache version and the content hash of build files inside the root;
+- the Gradle executable and JDK paths (symlinks resolved), the init script
+  content, and `offline`;
+- `GRADLE_USER_HOME` `gradle.properties` and `init.d`, and `ORG_GRADLE_PROJECT_*`
+  environment variables;
+- the build files of composite builds outside the root, taken from the model's
+  project roots.
+
+Every external artifact must also still exist. Anything else re-exports the model,
+and failed exports are never cached. Dynamic versions and SNAPSHOT updates are not
+visible to these inputs, so use `jman refresh`, which always re-exports, to pick
+them up. `context.modelCached` reports whether a query used the cache.
 
 ## Packaging
 

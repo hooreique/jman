@@ -35,7 +35,8 @@ type BuildModel struct {
 	ProjectRoots []string       `json:"projectRoots,omitempty"`
 }
 
-func gradleCommand(ctx context.Context, root string, args ...string) *exec.Cmd {
+// gradleExecutable picks the wrapper, then JMAN_GRADLE, then .jman.json gradleHome.
+func gradleExecutable(root string) string {
 	name := filepath.Join(root, "gradlew")
 	if _, e := os.Stat(name); e != nil {
 		name = "gradle"
@@ -50,7 +51,10 @@ func gradleCommand(ctx context.Context, root string, args ...string) *exec.Cmd {
 			}
 		}
 	}
-	cmd := exec.CommandContext(ctx, name, args...)
+	return name
+}
+func gradleCommand(ctx context.Context, root string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, gradleExecutable(root), args...)
 	cmd.Dir = root
 	cmd.SysProcAttr = childProcessAttrs()
 	cmd.Cancel = func() error {
@@ -77,7 +81,7 @@ func loadModel(ctx context.Context, root string) (*BuildModel, error) {
 	if script == "" {
 		return nil, fmt.Errorf("JMAN_GRADLE_MODEL is not configured")
 	}
-	dir := filepath.Join(CacheDir(), "models", digest([]byte(root))[:24])
+	dir := modelDir(root)
 	if e := os.MkdirAll(dir, 0700); e != nil {
 		return nil, e
 	}

@@ -139,7 +139,7 @@ func (s *Session) query(ctx context.Context, q Request, retries int) Response {
 	modelReloaded := false
 	if s.buildHash == "" {
 		modelStarted := time.Now()
-		s.model, s.modelError = loadModel(ctx, s.root)
+		s.model, s.modelCached, s.modelError = loadModelCached(ctx, s.root, files, q.Command == "refresh")
 		mark("modelLoad", modelStarted)
 		if ctx.Err() != nil {
 			return failure(q, "not-ready", "MODEL_TIMEOUT", ctx.Err(), "retry the query")
@@ -285,7 +285,7 @@ func (s *Session) query(ctx context.Context, q Request, retries int) Response {
 	}
 	cacheCommitted = true
 	r.Snapshot = digest([]byte(snapshot + modelHash))
-	r.Context = map[string]any{"root": s.root, "semantics": "compile-time", "resumed": s.resumed}
+	r.Context = map[string]any{"root": s.root, "semantics": "compile-time", "resumed": s.resumed, "modelCached": s.modelCached}
 	r.Coverage = map[string]any{"scope": "imported-workspace", "root": s.root, "complete": len(problems) == 0 && s.modelError == nil, "projectErrors": problems, "dynamicReferences": false}
 	if s.modelError != nil {
 		r.Warnings = append(r.Warnings, s.modelError.Error())
