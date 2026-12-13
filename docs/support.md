@@ -50,6 +50,27 @@ it does not require a preparatory `prepare` command. `prepare --json` exposes
 `context.resumed` when a compatible clean checkpoint was restored. Missing or
 unclean state takes the conservative synchronization path.
 
+When `resumed` is false, `context.resumeReason` (and `resumeDetail`) say why;
+`status --json` reports the same fields per session, and compact output prints
+them only for a failed resume. The reasons are diagnostic only and never
+influence whether a checkpoint is trusted:
+
+- `first-start`: no earlier record for this project (also the case right after
+  upgrading, since records are new).
+- `identity-changed`: the workspace identity differs from the project's previous
+  one; the detail lists which inputs changed (`launcher`, `extension`, `lombok`,
+  `javaHome`, `buildHash`, `artifactHash`).
+- `no-checkpoint`: same identity, but no checkpoint; the detail says how the
+  previous session ended (`sync-invalid` after a failed or timed-out query,
+  `unclean-exit`, `no-snapshot`, or a crash).
+- `checkpoint-unreadable`, `checkpoint-invalid`, `jdtls-metadata-missing`: the
+  checkpoint or JDT workspace failed validation.
+- `build-changed-during-resume`: build inputs differed once restored composite
+  roots were scanned, so the session restarted under a new identity.
+- `refresh-requested`: an explicit `refresh` discarded the restored checkpoint.
+
+Each decision is also logged to `daemon.log` as a `resume root=... reason=...` line.
+
 `context.modelCached` reports whether the Gradle model came from the on-disk
 cache instead of a Gradle run. `refresh` always bypasses it, which is also how
 dynamic-version or SNAPSHOT changes are picked up.
@@ -62,7 +83,8 @@ also wait for the index before invoking the extension.
 
 `status --json` reports `context.daemonPid`, `context.maxSessions`, and
 `context.idleTimeout`; session `detail` contains `pid` (zero without a running
-JVM) and the effective `jdtlsMaxHeapMiB`.
+JVM), the effective `jdtlsMaxHeapMiB`, and `resumed`, `resumeReason`,
+`resumeDetail` and `modelCached` for the current start.
 
 Heap limits exclude JVM native memory and Gradle. Gradle daemons can outlive
 jman; `./gradlew --stop` with the matching `GRADLE_USER_HOME` also stops daemons

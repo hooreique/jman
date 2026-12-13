@@ -69,6 +69,11 @@ type Session struct {
 	maxHeapMiB      int
 	workspaceDir    string
 	resumed         bool
+	resumeReason    string // why the last start did or did not resume; diagnostic only
+	resumeDetail    string
+	pendingResume   string // reason handed to the next start by a self-inflicted restart
+	pendingDetail   string
+	components      map[string]string
 	modelCached     bool // current model came from the on-disk cache
 }
 
@@ -90,6 +95,7 @@ func (s *Session) status(ctx context.Context) map[string]any {
 	state, message, lastUsed, maxHeap := s.state, s.message, s.lastUsed, s.maxHeapMiB
 	lastSync, syncCached, lastScan, cacheHit := s.lastSync, s.syncValid, s.lastScan, s.lastCacheHit
 	watcher := s.watcher
+	resumed, resumeReason, resumeDetail, modelCached := s.resumed, s.resumeReason, s.resumeDetail, s.modelCached
 	s.mu.Unlock()
 	watcherState := "unavailable"
 	dirty := false
@@ -98,7 +104,7 @@ func (s *Session) status(ctx context.Context) map[string]any {
 		dirty = watcher.pending()
 	}
 	resources := jdtResources(ctx, pid)
-	return map[string]any{"root": s.root, "state": state, "message": message, "lastUsed": lastUsed, "pid": pid, "jdtlsMaxHeapMiB": maxHeap, "lastFullSync": lastSync, "syncCached": syncCached, "cacheHit": cacheHit, "watcher": watcherState, "dirty": dirty, "lastFullScan": lastScan, "resources": resources}
+	return map[string]any{"root": s.root, "state": state, "message": message, "lastUsed": lastUsed, "pid": pid, "jdtlsMaxHeapMiB": maxHeap, "lastFullSync": lastSync, "syncCached": syncCached, "cacheHit": cacheHit, "watcher": watcherState, "dirty": dirty, "lastFullScan": lastScan, "resumed": resumed, "resumeReason": resumeReason, "resumeDetail": resumeDetail, "modelCached": modelCached, "resources": resources}
 }
 
 var heapUsage = regexp.MustCompile(`(?m)garbage-first heap\s+total\s+(\d+)K, used\s+(\d+)K`)
@@ -237,13 +243,22 @@ func (s *Session) start(ctx context.Context) error {
 	if launcher == "" {
 		launcher = "jdtls"
 	}
-	identity := digest([]byte(s.root + "\x00" + launcher + "\x00" + os.Getenv("JMAN_EXTENSION") + "\x00" + os.Getenv("JMAN_LOMBOK_AGENT") + "\x00" + javaHome + "\x00" + s.buildHash + "\x00" + s.artifactHash))[:24]
+	// Keep the hash input byte-for-byte identical to earlier releases so existing
+	// workspaces stay reusable; components exist only to explain identity changes.
+	extension, lombok := os.Getenv("JMAN_EXTENSION"), os.Getenv("JMAN_LOMBOK_AGENT")
+	identity := digest([]byte(s.root + "\x00" + launcher + "\x00" + extension + "\x00" + lombok + "\x00" + javaHome + "\x00" + s.buildHash + "\x00" + s.artifactHash))[:24]
+	components := map[string]string{"launcher": shortDigest(launcher), "extension": shortDigest(extension), "lombok": shortDigest(lombok), "javaHome": shortDigest(javaHome), "buildHash": shortDigest(s.buildHash), "artifactHash": shortDigest(s.artifactHash)}
 	dir := filepath.Join(CacheDir(), "workspaces", identity)
+	_, statErr := os.Stat(dir)
+	existed := statErr == nil
+	var prev workspaceMeta
+	hadMeta := readJSON(filepath.Join(dir, "meta.json"), &prev)
 	if e = os.MkdirAll(dir, 0700); e != nil {
 		return e
 	}
 	s.workspaceDir = dir
 	s.restoreCheckpoint()
+	s.finishResume(identity, components, existed, prev, hadMeta)
 	log, e := os.OpenFile(filepath.Join(dir, "stderr.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
 	if e != nil {
 		return e
@@ -420,8 +435,20 @@ func (s *Session) stop() {
 		clean = clean && s.processClean
 		s.mu.Unlock()
 	}
-	if clean && s.syncValid {
-		s.saveCheckpoint()
+	stopReason := "never-started"
+	switch {
+	case s.cmd == nil:
+	case !clean:
+		stopReason = "unclean-exit"
+	case !s.syncValid:
+		stopReason = "sync-invalid"
+	default:
+		if stopReason = s.saveCheckpoint(); stopReason == "" {
+			stopReason = "saved"
+		}
+	}
+	if s.workspaceDir != "" {
+		s.recordStop(stopReason)
 	}
 	s.rpc = nil
 	s.cmd = nil
@@ -429,8 +456,8 @@ func (s *Session) stop() {
 	s.versions = map[string]int{}
 	s.config = Config{}
 	s.workspaceDir = ""
-	s.resumed = false
 	s.mu.Lock()
+	s.resumed = false
 	s.syncValid = false
 	s.lastSnapshot = ""
 	s.lastProblems = nil

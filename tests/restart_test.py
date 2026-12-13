@@ -52,6 +52,7 @@ def main():
             assert resumed["timings"]["modelLoad"] < 100, resumed["timings"]
             prepared = query("prepare")
             assert prepared["context"]["resumed"], prepared
+            assert prepared["context"]["resumeReason"] == "resumed", prepared
             assert prepared["context"]["modelCached"], prepared
             assert prepared["results"][0]["detail"]["service"]["pid"] != old_pid
             logs = list((root / "cache/workspaces").glob("*/data/.metadata/.log"))
@@ -63,6 +64,7 @@ def main():
 
             refreshed = query("refresh")
             assert not refreshed["context"]["resumed"], refreshed
+            assert refreshed["context"]["resumeReason"] == "refresh-requested", refreshed
             assert refreshed["context"]["modelCached"] is False, refreshed
             assert refreshed["snapshot"] == first["snapshot"], refreshed
             print("PASS explicit refresh bypasses resume shortcut", flush=True)
@@ -91,7 +93,10 @@ def main():
                 checkpoint.unlink()
             recovered = query("definition", location, "--symbol", "value")
             assert "after" in recovered["results"][0]["snippet"], recovered
-            assert not query("prepare")["context"]["resumed"]
+            missing = query("prepare")["context"]
+            assert not missing["resumed"], missing
+            assert missing["resumeReason"] == "no-checkpoint", missing
+            assert "checkpoint" in missing["resumeDetail"], missing
             print("PASS missing checkpoint takes conservative recovery path", flush=True)
         finally:
             query("stop")

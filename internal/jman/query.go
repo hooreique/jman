@@ -198,6 +198,7 @@ func (s *Session) query(ctx context.Context, q Request, retries int) Response {
 			if retries >= 2 {
 				return failure(q, "not-ready", "WORKSPACE_CHANGED", fmt.Errorf("build inputs changed during resume"), "retry after the build settles")
 			}
+			s.setPendingResume(reasonBuildChangedResume, "build inputs differ once composite roots are included")
 			cacheCommitted = true
 			return s.query(ctx, q, retries+1)
 		}
@@ -205,7 +206,9 @@ func (s *Session) query(ctx context.Context, q Request, retries int) Response {
 	}
 	if q.Command == "refresh" {
 		// An explicit refresh must not take the unchanged-checkpoint shortcut.
-		s.resumed = false
+		if s.resumed {
+			s.setResume(false, reasonRefreshRequested, "explicit refresh discarded the restored checkpoint")
+		}
 	}
 	needsSync := q.Command == "refresh" || !s.syncValid || changed
 	s.mu.Lock()
@@ -285,7 +288,7 @@ func (s *Session) query(ctx context.Context, q Request, retries int) Response {
 	}
 	cacheCommitted = true
 	r.Snapshot = digest([]byte(snapshot + modelHash))
-	r.Context = map[string]any{"root": s.root, "semantics": "compile-time", "resumed": s.resumed, "modelCached": s.modelCached}
+	r.Context = map[string]any{"root": s.root, "semantics": "compile-time", "resumed": s.resumed, "modelCached": s.modelCached, "resumeReason": s.resumeReason, "resumeDetail": s.resumeDetail}
 	r.Coverage = map[string]any{"scope": "imported-workspace", "root": s.root, "complete": len(problems) == 0 && s.modelError == nil, "projectErrors": problems, "dynamicReferences": false}
 	if s.modelError != nil {
 		r.Warnings = append(r.Warnings, s.modelError.Error())

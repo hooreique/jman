@@ -73,6 +73,12 @@ and discovered roots. The checkpoint is consumed before the next JVM launch;
 failed imports, crashes, incompatible workspace identities, and malformed or
 missing checkpoints cannot enable the resume shortcut.
 
+To explain a failed resume without affecting it, each workspace directory keeps
+a `meta.json` (hashed identity components plus why the last session did or did
+not publish a checkpoint), and `<cache>/roots/` keeps the latest identity per
+project so an identity change can be attributed to the input that changed.
+These files are write-only diagnostics; no resume decision reads them.
+
 Resume reuses the cached Gradle model when its inputs are unchanged (see below),
 validates artifacts, scans current files, and waits for JDTLS import/build/index
 readiness. Only actual file changes are notified. An unchanged clean checkpoint

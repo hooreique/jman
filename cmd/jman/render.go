@@ -56,6 +56,10 @@ func renderCompact(out io.Writer, r jman.Response) {
 	}
 	if c := object(r.Context); len(c) > 0 {
 		fields(w, "context", c, "root", "project", "sourceRoot", "sourceSet", "configuration", "semantics", "bindingResolved", "daemonPid", "maxSessions", "idleTimeout")
+		// Only a failed resume needs explaining; a success would waste budget.
+		if resumed, ok := c["resumed"].(bool); ok && !resumed {
+			fields(w, "resume", c, "resumeReason", "resumeDetail")
+		}
 		if build := object(c["build"]); len(build) > 0 {
 			fields(w, "caller", build, "project", "sourceSet", "configuration")
 		}
@@ -97,7 +101,11 @@ func renderCompact(out io.Writer, r jman.Response) {
 		detail := object(v.Detail)
 		switch r.Query.Command {
 		case "prepare", "refresh", "doctor":
-			fields(w, "service", object(detail["service"]), "state", "message", "pid", "cacheHit", "watcher")
+			service := object(detail["service"])
+			fields(w, "service", service, "state", "message", "pid", "cacheHit", "watcher")
+			if resumed, ok := service["resumed"].(bool); ok && !resumed {
+				fields(w, "resume", service, "resumeReason", "resumeDetail")
+			}
 			modelSummary(w, object(detail["model"]))
 			problems := items(detail["problems"])
 			fmt.Fprintf(w, "problems: %d\n", len(problems))
@@ -131,6 +139,9 @@ func renderCompact(out io.Writer, r jman.Response) {
 			fmt.Fprintln(w, "details: --explain or --json (selected paths, variants and attributes)")
 		case "status":
 			fields(w, "session", detail, "state", "message", "pid", "jdtlsMaxHeapMiB", "cacheHit", "syncCached", "watcher", "dirty", "socket", "nextAction")
+			if resumed, ok := detail["resumed"].(bool); ok && !resumed {
+				fields(w, "resume", detail, "resumeReason", "resumeDetail")
+			}
 			fields(w, "resources", object(detail["resources"]), "rssKiB", "heapUsedKiB", "heapTotalKiB")
 		}
 	}

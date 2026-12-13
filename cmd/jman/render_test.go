@@ -230,3 +230,20 @@ func TestExplainRetainsFullDetails(t *testing.T) {
 		t.Fatal("--explain unexpectedly byte-bounded")
 	}
 }
+
+func TestResumeReasonShownOnlyWhenResumeFailed(t *testing.T) {
+	ctx := func(resumed bool) map[string]any {
+		return map[string]any{"root": "/r", "resumed": resumed, "resumeReason": "identity-changed", "resumeDetail": "changed: buildHash"}
+	}
+	out := compact(t, jman.Response{Status: "ok", Query: jman.Request{Command: "prepare", Limit: 20, MaxBytes: 8192}, Context: ctx(false)})
+	if !strings.Contains(out, "resumeReason=identity-changed") || !strings.Contains(out, "resumeDetail=changed: buildHash") {
+		t.Fatal(out)
+	}
+	if out = compact(t, jman.Response{Status: "ok", Query: jman.Request{Command: "prepare", Limit: 20, MaxBytes: 8192}, Context: ctx(true)}); strings.Contains(out, "resumeReason") {
+		t.Fatal(out)
+	}
+	status := jman.Response{Status: "ok", Query: jman.Request{Command: "status", Limit: 20, MaxBytes: 8192}, Results: []jman.Result{{Name: "/r", Detail: map[string]any{"state": "ready", "resumed": false, "resumeReason": "no-checkpoint", "resumeDetail": "previous session ended with: sync-invalid"}}}}
+	if out = compact(t, status); !strings.Contains(out, "resumeReason=no-checkpoint") || !strings.Contains(out, "sync-invalid") {
+		t.Fatal(out)
+	}
+}

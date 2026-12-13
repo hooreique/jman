@@ -146,3 +146,118 @@ func TestCleanStopPublishesCheckpointAndRestartConsumesIt(t *testing.T) {
 		t.Fatal("a resumed server without successful sync published a checkpoint")
 	}
 }
+
+func TestResumeReasons(t *testing.T) {
+	t.Setenv("JMAN_CACHE_HOME", t.TempDir())
+	root := t.TempDir()
+	workspace := filepath.Join(CacheDir(), "workspace")
+	if err := os.MkdirAll(filepath.Join(workspace, "data", ".metadata"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	restore := func(content string) *Session {
+		s := newSession(root)
+		s.workspaceDir = workspace
+		if content != "" {
+			if err := os.WriteFile(filepath.Join(workspace, "checkpoint.json"), []byte(content), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		s.restoreCheckpoint()
+		return s
+	}
+	valid := fmt.Sprintf(`{"version":1,"root":%q,"files":{}}`, root)
+	for _, c := range []struct{ content, reason, detail string }{
+		{"", reasonNoCheckpoint, ""},
+		{"broken", reasonCheckpointInvalid, "corrupt"},
+		{`{"version":2,"root":"x","files":{}}`, reasonCheckpointInvalid, "version 2"},
+		{`{"version":1,"root":"other","files":{}}`, reasonCheckpointInvalid, "another root"},
+		{fmt.Sprintf(`{"version":1,"root":%q}`, root), reasonCheckpointInvalid, "no file list"},
+		{valid, reasonResumed, ""},
+	} {
+		s := restore(c.content)
+		if s.resumeReason != c.reason || !strings.Contains(s.resumeDetail, c.detail) || s.resumed != (c.reason == reasonResumed) {
+			t.Fatalf("%q: got resumed=%v reason=%q detail=%q", c.content, s.resumed, s.resumeReason, s.resumeDetail)
+		}
+	}
+	if err := os.RemoveAll(filepath.Join(workspace, "data")); err != nil {
+		t.Fatal(err)
+	}
+	if s := restore(valid); s.resumed || s.resumeReason != reasonMetadataMissing {
+		t.Fatalf("got %q", s.resumeReason)
+	}
+}
+
+func startReason(t *testing.T, root, buildHash string) *Session {
+	t.Helper()
+	s := newSession(root)
+	s.buildHash = buildHash
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := s.start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func TestResumeReasonExplainsMissingCheckpoint(t *testing.T) {
+	dir := t.TempDir()
+	binary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	launcher := filepath.Join(dir, "launcher")
+	if err := os.WriteFile(launcher, []byte("#!/bin/sh\nexec \"$JMAN_TEST_BINARY\" -test.run=TestCheckpointServer -- \"$@\"\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("JMAN_TEST_BINARY", binary)
+	t.Setenv("JMAN_TEST_CHECKPOINT_SERVER", "1")
+	t.Setenv("JMAN_TEST_SHUTDOWN_MARKER", filepath.Join(dir, "shutdown"))
+	t.Setenv("JMAN_JDTLS", launcher)
+	t.Setenv("JMAN_JDTLS_HOME", "")
+	t.Setenv("JMAN_EXTENSION", "test")
+	t.Setenv("JMAN_LOMBOK_AGENT", "")
+	t.Setenv("JMAN_CACHE_HOME", filepath.Join(dir, "cache"))
+
+	s := startReason(t, dir, "")
+	if s.resumeReason != reasonFirstStart {
+		t.Fatalf("first start: %q %q", s.resumeReason, s.resumeDetail)
+	}
+	// A query failed, so the session is not trustworthy and publishes nothing.
+	s.stop()
+	s = startReason(t, dir, "")
+	if s.resumeReason != reasonNoCheckpoint || !strings.Contains(s.resumeDetail, "sync-invalid") {
+		t.Fatalf("after invalid sync: %q %q", s.resumeReason, s.resumeDetail)
+	}
+	if err := os.MkdirAll(filepath.Join(s.workspaceDir, "data", ".metadata"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	s.files, s.lastSnapshot, s.syncValid = map[string]string{"A.java": "h"}, "snap", true
+	s.stop()
+	s = startReason(t, dir, "")
+	if s.resumeReason != reasonResumed {
+		t.Fatalf("clean restart: %q %q", s.resumeReason, s.resumeDetail)
+	}
+	s.stop()
+
+	// A changed identity input must be named, not reported as a plain miss.
+	s = startReason(t, dir, "changed-build")
+	defer s.stop()
+	if s.resumeReason != reasonIdentityChanged || s.resumeDetail != "changed: buildHash" {
+		t.Fatalf("identity change: %q %q", s.resumeReason, s.resumeDetail)
+	}
+	// A self-inflicted restart keeps its own reason.
+	s.stop()
+	next := newSession(dir)
+	next.buildHash = "changed-again"
+	next.setPendingResume(reasonBuildChangedResume, "x")
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := next.start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	s = next
+	defer s.stop()
+	if s.resumeReason != reasonBuildChangedResume || s.pendingResume != "" {
+		t.Fatalf("pending: %q pending=%q", s.resumeReason, s.pendingResume)
+	}
+}
