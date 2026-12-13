@@ -1,6 +1,6 @@
 # Validation record
 
-Last updated: 2026-10-19. Runtime versions and fixture artifacts are fixed by `flake.lock` and Nix hashes.
+Last updated: 2026-12-13. Runtime versions and fixture artifacts are fixed by `flake.lock` and Nix hashes.
 
 ## Repeatable checks
 
@@ -22,6 +22,40 @@ It verifies:
 - benchmark isolation, custom suites, evaluator timeouts, missing usage, and provider usage accounting.
 
 The Spring fixture proves runtime behavior; it does not make static references a proxy-runtime analyzer.
+
+## Existing checkpoint resume — 2026-12-13
+
+- Rechecked the earlier `resumed=false` observations for `spider-ups/na-mig-start`
+  (57s) and `consent-client-api` (33s) with working Nexus DNS and HTTPS access.
+  Each trial cloned the previous isolated cache, including the original
+  checkpoints; normal caches and the installed daemon were left untouched.
+- Built the current CLI at `a5ca859` with Nix. Used the same Java 21, Gradle
+  8.14.4, JDTLS 1.60.0, and extension path as the earlier isolated trial to avoid
+  changing tooling identity. The extension's unpacked contents match the newly
+  built extension. No project settings or sources were changed for the trial.
+- Both Gradle exports succeeded and produced 52 contexts. The selected workspace
+  identities matched the original checkpoint directories, not the workspaces
+  created during the previous model-export failure. Only the `artifactHash`
+  component differed from that previous failure's root record.
+
+| Project | First request / model load | Restart / model load | Resume reason / detail (both starts) |
+|---|---|---|---|
+| `na-mig-start` | 72.368s / 50.667s | 5.227s / 0.027s | `resumed` / `""` |
+| `consent-client-api` | 72.577s / 50.664s | 5.005s / 0.024s | `resumed` / `""` |
+
+- The first requests exported the models; restarts used the model cache and new
+  JDTLS PIDs. Response context, service status, and daemon logs agreed on resume.
+  All four requests returned `partial` because of five existing project errors,
+  with no Gradle model-export warning. Both sessions stopped cleanly and saved
+  checkpoints after each request.
+- The earlier failure was not reproduced with a valid model and unchanged
+  tooling. This does not establish the cause of the original 57s/33s observations;
+  it does show that the original checkpoints remain reusable. These two parallel
+  trials are diagnostic checks, not general latency measurements.
+- Targeted checkpoint/resume/reason Go tests passed with the race detector.
+  Private raw responses, logs, root records, and the trial runner are retained
+  under ignored `local/resume-nexus-2026-12-13/`; no private source or artifact
+  coordinates are committed.
 
 ## Compact CLI output — 2026-10-19
 
