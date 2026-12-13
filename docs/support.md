@@ -113,6 +113,15 @@ All supported platforms, including macOS, use these priorities (empty variables 
 - Cache: `JMAN_CACHE_HOME` → `$XDG_CACHE_HOME/jman` → `$HOME/.cache/jman`; without a home directory, `<system temp>/jman`.
 - Socket: `JMAN_SOCKET` → `$XDG_RUNTIME_DIR/jman.sock` → `<cache>/run/jman.sock`.
 
+The daemon cleans `<cache>/workspaces` on demand when starting a JDTLS session;
+there is no cleanup scheduler. It removes workspaces unused for at least 90 days,
+then evicts the least recently used workspaces if total file size is at least
+15 GB (15,000,000,000 bytes), until it is below that threshold. Last use is
+updated on session start, query completion, and session stop. Live sessions are
+never evicted, so the limit is a cleanup target, not a strict disk quota.
+Deleted workspaces are reindexed when next used. Cleanup failures are logged
+without blocking navigation; other cache directories are not cleaned automatically.
+
 Use the same environment for the daemon and CLI. To clear the default cache, stop any Home Manager service first, then run:
 
 ```sh
@@ -144,7 +153,7 @@ On macOS, stop the old daemon before upgrading. The previous `~/Library/Caches/j
 - Spring conditional-bean, profile, pointcut, or runtime-trace analysis.
 - SQL-level JPA analysis.
 - Compatibility guarantees for arbitrary annotation processors.
-- Dynamic memory sizing, a process-wide RSS cap, or cache garbage collection.
+- Dynamic memory sizing, a process-wide RSS cap, or general cache garbage collection beyond the workspace policy above.
 - An adversarial benchmark sandbox or statistically conclusive multi-task results.
 
 ## Exit codes

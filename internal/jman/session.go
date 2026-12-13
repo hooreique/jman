@@ -68,6 +68,7 @@ type Session struct {
 	pid             int
 	maxHeapMiB      int
 	workspaceDir    string
+	workspaceClose  func()
 	resumed         bool
 	resumeReason    string // why the last start did or did not resume; diagnostic only
 	resumeDetail    string
@@ -88,7 +89,14 @@ func (s *Session) acquire(ctx context.Context) error {
 		return ctx.Err()
 	}
 }
-func (s *Session) release() { s.mu.Lock(); s.lastUsed = time.Now(); s.mu.Unlock(); <-s.gate }
+func (s *Session) release() {
+	now := time.Now()
+	touchWorkspaceCache(s.workspaceDir, now)
+	s.mu.Lock()
+	s.lastUsed = now
+	s.mu.Unlock()
+	<-s.gate
+}
 func (s *Session) status(ctx context.Context) map[string]any {
 	s.mu.Lock()
 	pid := s.pid
@@ -253,9 +261,15 @@ func (s *Session) start(ctx context.Context) error {
 	existed := statErr == nil
 	var prev workspaceMeta
 	hadMeta := readJSON(filepath.Join(dir, "meta.json"), &prev)
-	if e = os.MkdirAll(dir, 0700); e != nil {
+	if s.workspaceClose, e = openWorkspaceCache(dir); e != nil {
 		return e
 	}
+	defer func() {
+		if s.rpc == nil && s.workspaceClose != nil {
+			s.workspaceClose()
+			s.workspaceClose = nil
+		}
+	}()
 	s.workspaceDir = dir
 	s.restoreCheckpoint()
 	s.finishResume(identity, components, existed, prev, hadMeta)
@@ -449,6 +463,10 @@ func (s *Session) stop() {
 	}
 	if s.workspaceDir != "" {
 		s.recordStop(stopReason)
+	}
+	if s.workspaceClose != nil {
+		s.workspaceClose()
+		s.workspaceClose = nil
 	}
 	s.rpc = nil
 	s.cmd = nil
